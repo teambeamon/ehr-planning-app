@@ -84,6 +84,35 @@ type DayEntry =
 
 const isM17Dep = (m: Match) => m.home_team === "M17Dep1" || m.home_team === "M17Dep2";
 
+// Texte affiché pour un match simple / une équipe du bloc Garçons 17 Départemental
+const matchText = (m: Match) =>
+  `${getTeamDisplayName(m.home_team)} vs ${m.away_team || ""}`;
+const m17SubText = (m: Match) =>
+  `Équipe ${m.home_team === "M17Dep1" ? "1" : "2"} vs ${m.away_team || ""}`;
+
+// Nombre de lignes estimé pour ce texte sur l'affiche (~50 caractères par ligne) :
+// permet de réserver la bonne hauteur quand un nom d'équipe est long
+const textLines = (text: string) => Math.min(3, Math.max(1, Math.ceil(text.length / 50)));
+
+// Nombre total d'unités de ligne du mois (chaque ligne repliée compte pour une ligne)
+const monthLineUnits = (weekendsData: { days: { matches: Match[] }[] }[]): number =>
+  weekendsData.reduce(
+    (total, w) =>
+      total +
+      w.days.reduce((daySum, day) => {
+        return (
+          daySum +
+          buildDayEntries(day.matches).reduce((u, e) => {
+            if (e.kind === "m17Group") {
+              return u + e.matches.reduce((su, m) => su + textLines(m17SubText(m)), 0);
+            }
+            return u + textLines(matchText(e.match));
+          }, 0)
+        );
+      }, 0),
+    0
+  );
+
 const buildDayEntries = (dayMatches: Match[]): DayEntry[] => {
   const m17Matches = dayMatches.filter(isM17Dep);
   const hasBoth =
@@ -197,9 +226,9 @@ export default function AffichePage() {
   }, [matches, selected]);
 
   // Adapter la densité des lignes pour que TOUT tienne sur une seule page :
-  // plus il y a de matchs, plus les lignes sont compactes
+  // plus il y a de matchs (et de lignes repliées), plus les lignes sont compactes
   const { rowH, rowSize } = useMemo(() => {
-    const totalMatches = weekends.reduce((t, w) => t + w.days.reduce((s, d) => s + d.matches.length, 0), 0);
+    const lineUnits = monthLineUnits(weekends);
     const weeks = weekends.length;
     const available =
       POSTER_HEIGHT_PX -
@@ -209,8 +238,8 @@ export default function AffichePage() {
       Math.max(0, weeks - 1) * BLOCK_GAP -
       weeks * WEEKEND_BAND_H;
     let h = 62;
-    if (weeks > 0 && totalMatches > 0) {
-      h = Math.min(62, Math.max(26, Math.floor(available / totalMatches)));
+    if (weeks > 0 && lineUnits > 0) {
+      h = Math.min(62, Math.max(26, Math.floor(available / lineUnits)));
     }
     const tier = h >= 54 ? "big" : h >= 40 ? "medium" : h >= 32 ? "small" : "tiny";
     return { rowH: h, rowSize: ROW_SIZES[tier as keyof typeof ROW_SIZES] };
@@ -372,11 +401,12 @@ export default function AffichePage() {
                           dayIdx > 0 && entryIdx === 0 ? "border-t-2 border-blue-200" : "";
 
                         if (entry.kind === "m17Group") {
+                          const subUnits = entry.matches.reduce((s, m) => s + textLines(m17SubText(m)), 0);
                           return (
                             <li
                               key={`${day.date}-m17`}
-                              className={`flex items-stretch gap-4 px-6 whitespace-nowrap overflow-hidden ${stripe} ${separator}`}
-                              style={{ height: rowH * entry.matches.length }}
+                              className={`flex items-stretch gap-4 px-6 overflow-hidden ${stripe} ${separator}`}
+                              style={{ height: rowH * subUnits }}
                             >
                               <div className="flex flex-col justify-center shrink-0 w-24">
                                 <span className={`${rowSize.day} font-semibold text-blue-700 capitalize`}>
@@ -390,11 +420,15 @@ export default function AffichePage() {
                               </div>
                               <div className="flex-1 flex flex-col justify-center min-w-0">
                                 {entry.matches.map((m, i) => (
-                                  <div key={i} className="flex items-center gap-3" style={{ height: rowH }}>
+                                  <div
+                                    key={i}
+                                    className="flex items-center gap-3"
+                                    style={{ height: rowH * textLines(m17SubText(m)) }}
+                                  >
                                     <span className={`${rowSize.time} font-extrabold text-blue-800 tabular-nums w-20 shrink-0 text-center`}>
                                       {m.time || "à définir"}
                                     </span>
-                                    <span className={`${rowSize.match}`}>
+                                    <span className={`${rowSize.match} min-w-0 break-words leading-tight`}>
                                       <span className="font-bold text-gray-700">
                                         Équipe {m.home_team === "M17Dep1" ? "1" : "2"}
                                       </span>
@@ -406,7 +440,11 @@ export default function AffichePage() {
                               </div>
                               <div className="flex flex-col justify-center shrink-0">
                                 {entry.matches.map((m, i) => (
-                                  <div key={i} className="flex items-center justify-end" style={{ height: rowH }}>
+                                  <div
+                                    key={i}
+                                    className="flex items-center justify-end"
+                                    style={{ height: rowH * textLines(m17SubText(m)) }}
+                                  >
                                     <span className={`${rowSize.badge} font-bold px-3 py-1 rounded-md ${gymBadge(m.location || "")}`}>
                                       {m.location}
                                     </span>
@@ -421,8 +459,8 @@ export default function AffichePage() {
                         return (
                           <li
                             key={`${day.date}-${entryIdx}`}
-                            className={`flex items-center gap-4 px-6 whitespace-nowrap overflow-hidden ${stripe} ${separator}`}
-                            style={{ height: rowH }}
+                            className={`flex items-center gap-4 px-6 overflow-hidden ${stripe} ${separator}`}
+                            style={{ height: rowH * textLines(matchText(m)) }}
                           >
                             <span className={`${rowSize.day} font-semibold text-blue-700 w-24 shrink-0 capitalize`}>
                               {dayShort(day.date)}
@@ -430,7 +468,7 @@ export default function AffichePage() {
                             <span className={`${rowSize.time} font-extrabold text-blue-800 tabular-nums w-20 shrink-0 text-center`}>
                               {m.time || "à définir"}
                             </span>
-                            <span className={`${rowSize.match} leading-tight min-w-0`}>
+                            <span className={`${rowSize.match} leading-tight min-w-0 break-words`}>
                               <span className="font-bold text-gray-900">{getTeamDisplayName(m.home_team)}</span>
                               <span className="text-gray-400 mx-2">vs</span>
                               <span className="text-blue-700">{opponentOf(m)}</span>
